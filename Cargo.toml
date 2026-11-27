@@ -1,0 +1,11 @@
+[package]
+name = "entt-guru"
+version = "0.1.0"
+edition = "2024"
+description = "EnTT-style entity-component system for Rust - sparse-set storage, typed component views, group filters, hierarchy relations and entity generations"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/StarcevAlexander/entt-guru"
+homepage = "https://github.com/StarcevAlexander/entt-guru"
+readme = "README.md"
+keywords = ["ecs", "entity", "component", "game", "sparse-set"]
+categories = ["data-structures", "game-development"]
