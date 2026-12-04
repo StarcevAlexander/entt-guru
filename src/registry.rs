@@ -1,26 +1,38 @@
+//! EnTT-style entity-component registry: recycled entity ids, typed
+//! sparse-set component pools, multi-component views, exclusions and an
+//! entity hierarchy. Zero dependencies.
+
 use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 
+/// Raw entity index.
 pub type Entity = u32;
 
+/// Sentinel index for "no entity".
 pub const NULL_ENTITY: Entity = u32::MAX;
 
+/// An entity handle: index plus recycling generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EntityId {
+    /// The slot in the registry.
     pub index: u32,
+    /// Increments on recycle; stale ids become invalid.
     pub generation: u32,
 }
 
 impl EntityId {
+    /// Builds an id from parts.
     pub fn new(index: u32, generation: u32) -> Self {
         Self { index, generation }
     }
 
+    /// The index part.
     pub fn raw(&self) -> u32 {
         self.index
     }
 }
 
+/// Sparse-to-dense index of entity slots.
 #[derive(Clone)]
 pub struct SparseSet {
     dense_entities: Vec<u32>,
@@ -28,6 +40,8 @@ pub struct SparseSet {
 }
 
 impl SparseSet {
+    /// An empty set.
+    /// An empty registry.
     pub fn new() -> Self {
         Self {
             dense_entities: Vec::new(),
@@ -35,10 +49,12 @@ impl SparseSet {
         }
     }
 
+    /// Whether `index` is present.
     pub fn contains(&self, index: u32) -> bool {
         self.sparse.contains_key(&index)
     }
 
+    /// Adds `index`; no-op if present.
     pub fn insert(&mut self, index: u32) {
         if self.contains(index) {
             return;
@@ -47,6 +63,7 @@ impl SparseSet {
         self.dense_entities.push(index);
     }
 
+    /// Removes via swap; `false` if absent.
     pub fn remove(&mut self, index: u32) -> bool {
         let Some(position) = self.sparse.remove(&index) else {
             return false;
@@ -61,18 +78,22 @@ impl SparseSet {
         true
     }
 
+    /// Number of indices.
     pub fn len(&self) -> usize {
         self.dense_entities.len()
     }
 
+    /// Whether the set is empty.
     pub fn is_empty(&self) -> bool {
         self.dense_entities.is_empty()
     }
 
+    /// The dense entity list.
     pub fn entities(&self) -> &[u32] {
         &self.dense_entities
     }
 
+    /// Removes everything.
     pub fn clear(&mut self) {
         self.dense_entities.clear();
         self.sparse.clear();
@@ -136,6 +157,7 @@ impl ComponentPool {
     }
 }
 
+/// EnTT-style ECS registry: entities, typed component pools, views and hierarchies.
 #[derive(Default)]
 pub struct Registry {
     entities: Vec<u32>,
@@ -147,10 +169,12 @@ pub struct Registry {
 }
 
 impl Registry {
+    /// An empty registry.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Creates an entity, recycling destroyed slots with a new generation.
     pub fn create(&mut self) -> EntityId {
         if let Some(index) = self.free.pop() {
             let generation = self.generations.entry(index).or_insert(0);
@@ -163,6 +187,7 @@ impl Registry {
         EntityId::new(index, 0)
     }
 
+    /// Whether the id is current (index and generation match).
     pub fn alive(&self, entity: EntityId) -> bool {
         self.generations
             .get(&entity.index)
@@ -170,6 +195,7 @@ impl Registry {
             .unwrap_or(false)
     }
 
+    /// Destroys the entity and strips its components.
     pub fn destroy(&mut self, entity: EntityId) -> bool {
         if !self.alive(entity) {
             return false;
@@ -193,6 +219,7 @@ impl Registry {
         true
     }
 
+    /// Attaches `component`, replacing any previous value of that type.
     pub fn emplace<T: Any + Send + Sync>(&mut self, entity: EntityId, component: T) -> &mut T {
         assert!(self.alive(entity), "entity is destroyed");
         let pool = self
@@ -203,6 +230,7 @@ impl Registry {
         pool.get_mut::<T>(entity.index).expect("just inserted")
     }
 
+    /// The component of type `T`, if attached.
     pub fn get<T: Any + Send + Sync>(&self, entity: EntityId) -> Option<&T> {
         if !self.alive(entity) {
             return None;
@@ -212,6 +240,7 @@ impl Registry {
             .get::<T>(entity.index)
     }
 
+    /// Mutable component of type `T`.
     pub fn get_mut<T: Any + Send + Sync>(&mut self, entity: EntityId) -> Option<&mut T> {
         if !self.alive(entity) {
             return None;
@@ -221,6 +250,7 @@ impl Registry {
             .get_mut::<T>(entity.index)
     }
 
+    /// Detaches component `T`; `false` if absent.
     pub fn remove<T: Any + Send + Sync>(&mut self, entity: EntityId) -> bool {
         if !self.alive(entity) {
             return false;
@@ -231,6 +261,7 @@ impl Registry {
             .unwrap_or(false)
     }
 
+    /// Whether component `T` is attached.
     pub fn has<T: Any + Send + Sync>(&self, entity: EntityId) -> bool {
         if !self.alive(entity) {
             return false;
@@ -241,6 +272,7 @@ impl Registry {
             .unwrap_or(false)
     }
 
+    /// Visits every entity carrying `T`.
     pub fn each<T: Any + Send + Sync>(&self, mut visit: impl FnMut(EntityId, &T)) {
         let Some(pool) = self.pools.get(&std::any::TypeId::of::<T>()) else {
             return;
@@ -254,6 +286,7 @@ impl Registry {
         }
     }
 
+    /// Visits every entity carrying `T`, mutably.
     pub fn each_mut<T: Any + Send + Sync>(&mut self, mut visit: impl FnMut(EntityId, &mut T)) {
         let type_id = std::any::TypeId::of::<T>();
         let indices: Vec<u32> = self
@@ -275,6 +308,7 @@ impl Registry {
         }
     }
 
+    /// Visits entities carrying both `A` and `B`.
     pub fn view2<A: Any + Send + Sync, B: Any + Send + Sync>(
         &self,
         mut visit: impl FnMut(EntityId, &A, &B),
@@ -297,6 +331,7 @@ impl Registry {
         }
     }
 
+    /// Visits entities carrying `A`, `B` and `C`.
     pub fn view3<A: Any + Send + Sync, B: Any + Send + Sync, C: Any + Send + Sync>(
         &self,
         mut visit: impl FnMut(EntityId, &A, &B, &C),
@@ -326,6 +361,7 @@ impl Registry {
         }
     }
 
+    /// Visits entities carrying `A` but NOT `B`.
     pub fn exclude<A: Any + Send + Sync, B: Any + Send + Sync>(
         &self,
         mut visit: impl FnMut(EntityId, &A),
@@ -350,6 +386,7 @@ impl Registry {
         }
     }
 
+    /// Makes `child` a child of `parent`.
     pub fn adopt(&mut self, parent: EntityId, child: EntityId) {
         assert!(
             self.alive(parent) && self.alive(child),
@@ -368,6 +405,7 @@ impl Registry {
             .push(child.raw());
     }
 
+    /// Detaches `child` from its parent.
     pub fn orphan(&mut self, child: EntityId) {
         if let Some(parent) = self.parents.remove(&child.raw())
             && let Some(siblings) = self.children.get_mut(&parent)
@@ -376,12 +414,14 @@ impl Registry {
         }
     }
 
+    /// The parent of `child`, if any.
     pub fn parent(&self, child: EntityId) -> Option<EntityId> {
         let parent = *self.parents.get(&child.raw())?;
         let generation = self.generations.get(&parent).copied().unwrap_or(0);
         Some(EntityId::new(parent, generation))
     }
 
+    /// The children of `parent` in attach order.
     pub fn children(&self, parent: EntityId) -> Vec<EntityId> {
         self.children
             .get(&parent.raw())
